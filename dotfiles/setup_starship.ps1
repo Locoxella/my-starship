@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     my-starship - Starship & Modern CLI Tools Auto-Configurator for Windows (PowerShell / WSL)
     Designed for autonomous AI Agents and Windows users.
@@ -69,10 +69,22 @@ foreach ($tool in $cliTools) {
         Write-Host "[✓] $($tool.Name) is already installed." -ForegroundColor Green
     }
 }
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
 
 # 4. Configure PowerShell Profiles (Safe & Idempotent)
 Write-Host ""
 Write-Host "[*] Configuring PowerShell profiles..." -ForegroundColor Cyan
+
+# Ensure CurrentUser ExecutionPolicy allows local profile scripts (needed for Windows PowerShell 5.1)
+try {
+    $currentPolicy = Get-ExecutionPolicy -Scope CurrentUser -ErrorAction SilentlyContinue
+    if ($currentPolicy -in @('Undefined', 'Restricted')) {
+        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force -ErrorAction Stop
+        Write-Host "[✓] Set CurrentUser ExecutionPolicy to RemoteSigned." -ForegroundColor Green
+    }
+} catch {
+    Write-Host "[!] Notice: Could not update ExecutionPolicy automatically: $_" -ForegroundColor Yellow
+}
 
 # Resolve documents folder dynamically (respects OneDrive redirection in Windows 10/11)
 $myDocs = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::MyDocuments)
@@ -91,19 +103,20 @@ foreach ($prof in $profilesToUpdate) {
         if (-not (Test-Path $prof)) { New-Item -ItemType File -Path $prof -Force | Out-Null }
         
         $content = Get-Content $prof -Raw -ErrorAction SilentlyContinue
+        if ($null -eq $content) { $content = "" }
         
         # Clean up any legacy conditional guards around Starship in PowerShell profile
         if ($content -like "*Host.UI.RawUI.KeyAvailable*" -or $content -like "*IsInputRedirected*") {
             Write-Host "[+] Harmonizing Starship hook in: $prof" -ForegroundColor Yellow
-            $content = $content -replace 'if \(\$Host\.UI\.RawUI\.KeyAvailable\) \{ Invoke-Expression \(&starship init powershell\) \}', 'Invoke-Expression (&starship init powershell)'
-            $content = $content -replace 'if \(-not \[Console\]::IsInputRedirected\) \{ Invoke-Expression \(&starship init powershell\) \}', 'Invoke-Expression (&starship init powershell)'
+            $content = $content -replace 'if \(\$Host\.UI\.RawUI\.KeyAvailable\) \{ Invoke-Expression \(&starship init powershell\) \}', 'if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (&starship init powershell) }'
+            $content = $content -replace 'if \(-not \[Console\]::IsInputRedirected\) \{ Invoke-Expression \(&starship init powershell\) \}', 'if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (&starship init powershell) }'
             Set-Content -Path $prof -Value $content -Force
         }
 
         # Starship
         if ($content -notlike "*starship init powershell*") {
             Write-Host "[+] Injecting Starship hook into: $prof" -ForegroundColor Yellow
-            Add-Content -Path $prof -Value "`n# Starship prompt initialization`nInvoke-Expression (&starship init powershell)"
+            Add-Content -Path $prof -Value "`n# Starship prompt initialization`nif (Get-Command starship -ErrorAction SilentlyContinue) {`n    Invoke-Expression (&starship init powershell)`n}"
         } else {
             Write-Host "[✓] Profile already has Starship: $prof" -ForegroundColor Green
         }
@@ -111,19 +124,19 @@ foreach ($prof in $profilesToUpdate) {
         # zoxide
         if ($content -notlike "*zoxide init powershell*" -and (Get-Command zoxide -ErrorAction SilentlyContinue)) {
             Write-Host "[+] Injecting zoxide hook into: $prof" -ForegroundColor Yellow
-            Add-Content -Path $prof -Value "`n# zoxide initialization`nInvoke-Expression (& { (zoxide init powershell | Out-String) })"
+            Add-Content -Path $prof -Value "`n# zoxide initialization`nif (Get-Command zoxide -ErrorAction SilentlyContinue) {`n    Invoke-Expression (& { (zoxide init powershell | Out-String) })`n}"
         }
 
         # eza aliases
         if ($content -notlike "*function ls*eza*" -and (Get-Command eza -ErrorAction SilentlyContinue)) {
             Write-Host "[+] Injecting eza aliases into: $prof" -ForegroundColor Yellow
-            Add-Content -Path $prof -Value "`n# eza aliases`nfunction ls { eza --icons=auto `$args }`nfunction ll { eza -l -g --icons=auto `$args }`nfunction la { eza -a --icons=auto `$args }"
+            Add-Content -Path $prof -Value "`n# eza aliases`nif (Get-Command eza -ErrorAction SilentlyContinue) {`n    function ls { eza --icons=auto `$args }`n    function ll { eza -l -g --icons=auto `$args }`n    function la { eza -a --icons=auto `$args }`n}"
         }
 
         # bat aliases
         if ($content -notlike "*function cat*bat*" -and (Get-Command bat -ErrorAction SilentlyContinue)) {
             Write-Host "[+] Injecting bat aliases into: $prof" -ForegroundColor Yellow
-            Add-Content -Path $prof -Value "`n# bat aliases`nfunction cat { bat -P --style plain `$args }`nfunction less { bat `$args }"
+            Add-Content -Path $prof -Value "`n# bat aliases`nif (Get-Command bat -ErrorAction SilentlyContinue) {`n    function cat { bat -P --style plain `$args }`n    function less { bat `$args }`n}"
         }
 
         # glow (optional markdown preview & auto-open)
@@ -166,12 +179,15 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
 # 5. Check for WSL (Windows Subsystem for Linux)
 $wslCmd = Get-Command wsl -ErrorAction SilentlyContinue
 if ($wslCmd) {
-    Write-Host "[+] WSL detected! Offering automated WSL setup..." -ForegroundColor Cyan
-    try {
-        wsl bash -c "curl -fsSL https://raw.githubusercontent.com/Locoxella/my-starship/main/dotfiles/setup_starship.sh | bash"
-        Write-Host "[✓] WSL instances successfully updated with Starship & tools!" -ForegroundColor Green
-    } catch {
-        Write-Host "[!] Could not configure WSL automatically: $_" -ForegroundColor Yellow
+    $wslDistros = wsl.exe -l -q 2>$null
+    if ($LASTEXITCODE -eq 0 -and ($wslDistros | Where-Object { $_.Trim() -ne "" })) {
+        Write-Host "[+] WSL distro detected! Offering automated WSL setup..." -ForegroundColor Cyan
+        try {
+            wsl bash -c "curl -fsSL https://raw.githubusercontent.com/Locoxella/my-starship/main/dotfiles/setup_starship.sh | bash"
+            Write-Host "[✓] WSL instances successfully updated with Starship & tools!" -ForegroundColor Green
+        } catch {
+            Write-Host "[!] Could not configure WSL automatically: $_" -ForegroundColor Yellow
+        }
     }
 }
 
