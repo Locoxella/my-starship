@@ -9,7 +9,7 @@ echo "========================================="
 
 if command -v dnf &>/dev/null; then
     echo "[+] Detected DNF (Fedora/RHEL family)..."
-    dnf install -y curl git tar gzip xz which zsh fish util-linux procps-ng fontconfig fastfetch
+    dnf install -y curl git tar gzip xz which zsh fish util-linux procps-ng fontconfig fastfetch openssl
 elif command -v apt-get &>/dev/null; then
     echo "[+] Detected APT (Ubuntu/Debian family)..."
     export DEBIAN_FRONTEND=noninteractive
@@ -18,7 +18,7 @@ elif command -v apt-get &>/dev/null; then
     apt-get install -y curl git tar gzip xz-utils zsh fish procps fontconfig ca-certificates
 elif command -v pacman &>/dev/null; then
     echo "[+] Detected Pacman (Arch Linux family)..."
-    pacman -Syu --noconfirm curl git tar gzip xz zsh fish which procps-ng fontconfig ca-certificates fastfetch
+    pacman -Syu --noconfirm curl git tar gzip xz zsh fish which procps-ng fontconfig ca-certificates fastfetch openssl
 elif command -v zypper &>/dev/null; then
     echo "[+] Detected Zypper (openSUSE family)..."
     zypper refresh
@@ -39,7 +39,7 @@ if ! command -v pwsh &>/dev/null; then
     ARCH="$(uname -m)"
     PKG_ARCH="x64"
     [ "$ARCH" = "aarch64" ] && PKG_ARCH="arm64"
-    curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${PKG_ARCH}.tar.gz" | tar -xz -C "$PWSH_DIR"
+    curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/powershell-7.6.11-linux-${PKG_ARCH}.tar.gz" | tar -xz -C "$PWSH_DIR"
     chmod +x "$PWSH_DIR/pwsh"
     cat << 'WRAPPER_EOF' > /usr/local/bin/pwsh
 #!/bin/sh
